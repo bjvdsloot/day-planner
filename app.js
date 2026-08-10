@@ -60,10 +60,17 @@
     state.recurringTasks
       .filter(r => r.active && r.daysOfWeek.includes(dow) && !present.has(r.id) && !dismissed.has(r.id))
       .forEach(r => {
+        // If the recurring task has a fixed clock time set, seed it straight
+        // onto the visual timeline every day it recurs. Otherwise fall back to
+        // "unscheduled" — it'll show in the list below and needs auto-schedule
+        // or a manual 🕐 time each day, same as before.
+        const hasTime = !!r.startTime;
+        const start = hasTime ? r.startTime : null;
+        const end = hasTime ? Scheduler.minToTime(Scheduler.timeToMin(r.startTime) + r.duration_min) : null;
         day.tasks.push({
           id: uid(), title: r.title, category: r.category, duration_min: r.duration_min,
           priority: r.priority, energy: r.energy, preferredWindow: r.preferredWindow,
-          start: null, end: null, done: false, fixed: false, unscheduled: true, sourceRecurringId: r.id,
+          start, end, done: false, fixed: hasTime, unscheduled: !hasTime, sourceRecurringId: r.id,
           checklist: cloneChecklist(r.checklistTemplate)
         });
       });
@@ -480,7 +487,7 @@
       div.innerHTML = `
         <span class="rec-title">${escapeHTML(r.title)}</span>
         <span class="task-cat ${r.category}">${r.category}</span>
-        <span class="muted" style="font-size:0.8rem">${r.duration_min}min · ${r.daysOfWeek.map(d => dayNames[d]).join(",")}${clCount ? ` · ${clCount}-item checklist` : ""}</span>
+        <span class="muted" style="font-size:0.8rem">${r.startTime ? `at ${r.startTime} · ` : ""}${r.duration_min}min · ${r.daysOfWeek.map(d => dayNames[d]).join(",")}${clCount ? ` · ${clCount}-item checklist` : ""}</span>
         <label style="font-size:0.8rem;display:flex;gap:0.3rem;align-items:center"><input type="checkbox" data-action="active" data-id="${r.id}" ${r.active ? "checked" : ""}/> active</label>
         <button class="item-edit" data-id="${r.id}">edit</button>
         <button class="item-remove" data-id="${r.id}">remove</button>
@@ -499,6 +506,7 @@
         r.title = values.title.trim();
         r.category = values.category;
         r.duration_min = parseInt(values.duration_min, 10) || 30;
+        r.startTime = values.startTime || null;
         r.priority = parseInt(values.priority, 10) || 2;
         r.energy = values.energy;
         r.preferredWindow = values.preferredWindow;
@@ -524,13 +532,14 @@
         { value: "health", label: "Health" }, { value: "personal", label: "Personal" }
       ] },
       { key: "duration_min", label: "Duration (minutes)", type: "number", value: r ? r.duration_min : 30 },
+      { key: "startTime", label: "Exact time (optional — leave blank to auto-schedule/place it yourself each day)", type: "time", value: r && r.startTime ? r.startTime : "" },
       { key: "priority", label: "Priority", type: "select", value: r ? String(r.priority) : "2", options: [
         { value: "1", label: "Low" }, { value: "2", label: "Medium" }, { value: "3", label: "High" }
       ] },
       { key: "energy", label: "Energy needed", type: "select", value: r ? r.energy : "medium", options: [
         { value: "high", label: "High" }, { value: "medium", label: "Medium" }, { value: "low", label: "Low" }
       ] },
-      { key: "preferredWindow", label: "Preferred time of day", type: "select", value: r ? r.preferredWindow : "any", options: [
+      { key: "preferredWindow", label: "Preferred time of day (used by auto-schedule when no exact time is set)", type: "select", value: r ? r.preferredWindow : "any", options: [
         { value: "any", label: "Any" }, { value: "morning", label: "Morning" }, { value: "afternoon", label: "Afternoon" }, { value: "evening", label: "Evening" }
       ] },
       { key: "daysOfWeek", label: "Days", type: "checkboxgroup", value: r ? r.daysOfWeek.map(String) : ["1", "2", "3", "4", "5"], options: [
@@ -557,6 +566,7 @@
         state.recurringTasks.push({
           id: uid(), title: values.title.trim(), category: values.category,
           duration_min: parseInt(values.duration_min, 10) || 30,
+          startTime: values.startTime || null,
           priority: parseInt(values.priority, 10) || 2,
           energy: values.energy, preferredWindow: values.preferredWindow,
           daysOfWeek: values.daysOfWeek.map(Number), active: true,
