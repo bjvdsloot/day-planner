@@ -253,6 +253,11 @@ input, select, textarea {
 .task-actions { display: flex; gap: 0.4rem; }
 .task-actions button { padding: 0.3rem 0.5rem; font-size: 0.8rem; }
 
+.checklist-sub { display: flex; flex-direction: column; gap: 0.3rem; margin: -0.2rem 0 0.4rem 2.6rem; }
+.checklist-line { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; color: var(--text-secondary); cursor: pointer; }
+.checklist-line input { margin: 0; }
+.checklist-line.done span { text-decoration: line-through; opacity: 0.6; }
+
 .today-summary, .stat-row { display: flex; gap: 1rem; margin-top: 1.5rem; flex-wrap: wrap; }
 .stat-tile {
   background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius);
@@ -281,6 +286,7 @@ input, select, textarea {
 .recurring-item { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .recurring-item .rec-title { font-weight: 600; flex: 1; min-width: 140px; }
 .item-remove { color: var(--status-critical); background: transparent; border: none; cursor: pointer; font-size: 0.85rem; }
+.item-edit { color: var(--text-secondary); background: transparent; border: none; cursor: pointer; font-size: 0.85rem; text-decoration: underline; }
 
 /* Log */
 .log-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1.25rem; margin-bottom: 1rem; }

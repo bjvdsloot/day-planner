@@ -35,25 +35,40 @@
     };
   }
 
+  function cloneChecklist(templateArr) {
+    return (templateArr || []).map(text => ({ id: uid(), text, done: false }));
+  }
+
   function ensureDay(dateStr) {
     if (!state.days[dateStr]) {
-      const dow = dayOfWeek(dateStr);
-      const seeded = state.recurringTasks
-        .filter(r => r.active && r.daysOfWeek.includes(dow))
-        .map(r => ({
+      state.days[dateStr] = { tasks: [], log: { financial: {}, health: {} }, dismissedRecurringIds: [] };
+    }
+    const day = state.days[dateStr];
+    if (!day.log) day.log = { financial: {}, health: {} };
+    if (!day.log.financial) day.log.financial = {};
+    if (!day.log.health) day.log.health = {};
+    if (!day.dismissedRecurringIds) day.dismissedRecurringIds = [];
+
+    // Seed any active recurring task scheduled for this day-of-week that isn't
+    // already represented. This runs every time (not just on first creation of
+    // the day) so a recurring task added, edited, or reactivated AFTER a day
+    // was already touched still shows up — that was the bug where recurring
+    // tasks never appeared on the schedule.
+    const dow = dayOfWeek(dateStr);
+    const present = new Set(day.tasks.filter(t => t.sourceRecurringId).map(t => t.sourceRecurringId));
+    const dismissed = new Set(day.dismissedRecurringIds);
+    state.recurringTasks
+      .filter(r => r.active && r.daysOfWeek.includes(dow) && !present.has(r.id) && !dismissed.has(r.id))
+      .forEach(r => {
+        day.tasks.push({
           id: uid(), title: r.title, category: r.category, duration_min: r.duration_min,
           priority: r.priority, energy: r.energy, preferredWindow: r.preferredWindow,
-          start: null, end: null, done: false, fixed: false, unscheduled: true, sourceRecurringId: r.id
-        }));
-      state.days[dateStr] = {
-        tasks: seeded,
-        log: { financial: {}, health: {} }
-      };
-    }
-    if (!state.days[dateStr].log) state.days[dateStr].log = { financial: {}, health: {} };
-    if (!state.days[dateStr].log.financial) state.days[dateStr].log.financial = {};
-    if (!state.days[dateStr].log.health) state.days[dateStr].log.health = {};
-    return state.days[dateStr];
+          start: null, end: null, done: false, fixed: false, unscheduled: true, sourceRecurringId: r.id,
+          checklist: cloneChecklist(r.checklistTemplate)
+        });
+      });
+
+    return day;
   }
 
   let saveTimer = null;
@@ -227,7 +242,7 @@
           id: uid(), title: values.title.trim(), category: values.category,
           duration_min, priority: 2, energy: "medium", preferredWindow: "any",
           start: startStr, end: Scheduler.minToTime(Scheduler.timeToMin(startStr) + duration_min),
-          done: false, fixed: true, unscheduled: false
+          done: false, fixed: true, unscheduled: false, checklist: []
         });
         persist(); renderToday();
       });
@@ -298,6 +313,9 @@
       list.innerHTML = `<p class="muted">No tasks yet for this day — add one above, or set up a recurring routine on the Goals tab.</p>`;
     }
     day.tasks.forEach(t => {
+      if (!t.checklist) t.checklist = [];
+      const clTotal = t.checklist.length;
+      const clDone = t.checklist.filter(c => c.done).length;
       const row = document.createElement("div");
       row.className = "task-item" + (t.done ? " done" : "");
       row.innerHTML = `
@@ -306,11 +324,23 @@
         <span class="task-title">${escapeHTML(t.title)}</span>
         <span class="task-cat ${t.category}">${t.category}</span>
         <span class="task-actions">
+          <button data-action="checklist" data-id="${t.id}" title="Add or edit checklist">📋${clTotal ? ` ${clDone}/${clTotal}` : ""}</button>
           <button data-action="settime" data-id="${t.id}" title="Set exact time">🕐</button>
           <button data-action="ics" data-id="${t.id}" title="Add to calendar">📅</button>
           <button data-action="delete" data-id="${t.id}" title="Delete">✕</button>
         </span>`;
       list.appendChild(row);
+      if (clTotal) {
+        const sub = document.createElement("div");
+        sub.className = "checklist-sub";
+        t.checklist.forEach(item => {
+          const line = document.createElement("label");
+          line.className = "checklist-line" + (item.done ? " done" : "");
+          line.innerHTML = `<input type="checkbox" ${item.done ? "checked" : ""} data-action="checkitem" data-id="${t.id}" data-item="${item.id}" /><span>${escapeHTML(item.text)}</span>`;
+          sub.appendChild(line);
+        });
+        list.appendChild(sub);
+      }
     });
 
     list.querySelectorAll('[data-action="toggle"]').forEach(el => el.onchange = () => {
@@ -319,6 +349,11 @@
       persist(); renderToday();
     });
     list.querySelectorAll('[data-action="delete"]').forEach(el => el.onclick = () => {
+      const t = day.tasks.find(t => t.id === el.dataset.id);
+      if (t && t.sourceRecurringId) {
+        if (!day.dismissedRecurringIds) day.dismissedRecurringIds = [];
+        if (!day.dismissedRecurringIds.includes(t.sourceRecurringId)) day.dismissedRecurringIds.push(t.sourceRecurringId);
+      }
       day.tasks = day.tasks.filter(t => t.id !== el.dataset.id);
       persist(); renderToday();
     });
@@ -339,6 +374,26 @@
         t.end = Scheduler.minToTime(Scheduler.timeToMin(values.start) + durationMin);
         t.fixed = true;
         t.unscheduled = false;
+        persist(); renderToday();
+      });
+    });
+    list.querySelectorAll('[data-action="checkitem"]').forEach(el => el.onchange = () => {
+      const t = day.tasks.find(t => t.id === el.dataset.id);
+      const item = t.checklist.find(c => c.id === el.dataset.item);
+      item.done = el.checked;
+      // Finishing every item on the checklist marks the task itself done too
+      // (unchecking an item never un-marks it — that stays a manual choice).
+      if (t.checklist.length && t.checklist.every(c => c.done)) t.done = true;
+      persist(); renderToday();
+    });
+    list.querySelectorAll('[data-action="checklist"]').forEach(el => el.onclick = () => {
+      const t = day.tasks.find(t => t.id === el.dataset.id);
+      openModal(`Checklist — ${t.title}`, [
+        { key: "items", label: "One item per line", type: "textarea", value: (t.checklist || []).map(c => c.text).join("\n") }
+      ], (values) => {
+        const lines = (values.items || "").split("\n").map(s => s.trim()).filter(Boolean);
+        const prevByText = new Map((t.checklist || []).map(c => [c.text, c]));
+        t.checklist = lines.map(text => prevByText.get(text) || { id: uid(), text, done: false });
         persist(); renderToday();
       });
     });
@@ -421,11 +476,13 @@
     state.recurringTasks.forEach(r => {
       const div = document.createElement("div");
       div.className = "recurring-item";
+      const clCount = r.checklistTemplate ? r.checklistTemplate.length : 0;
       div.innerHTML = `
         <span class="rec-title">${escapeHTML(r.title)}</span>
         <span class="task-cat ${r.category}">${r.category}</span>
-        <span class="muted" style="font-size:0.8rem">${r.duration_min}min · ${r.daysOfWeek.map(d => dayNames[d]).join(",")}</span>
+        <span class="muted" style="font-size:0.8rem">${r.duration_min}min · ${r.daysOfWeek.map(d => dayNames[d]).join(",")}${clCount ? ` · ${clCount}-item checklist` : ""}</span>
         <label style="font-size:0.8rem;display:flex;gap:0.3rem;align-items:center"><input type="checkbox" data-action="active" data-id="${r.id}" ${r.active ? "checked" : ""}/> active</label>
+        <button class="item-edit" data-id="${r.id}">edit</button>
         <button class="item-remove" data-id="${r.id}">remove</button>
       `;
       recList.appendChild(div);
@@ -435,10 +492,53 @@
       r.active = cb.checked;
       persist();
     });
+    recList.querySelectorAll(".item-edit").forEach(btn => btn.onclick = () => {
+      const r = state.recurringTasks.find(r => r.id === btn.dataset.id);
+      openModal("Edit recurring task", recurringFields(r), (values) => {
+        if (!values.title || !values.title.trim()) return;
+        r.title = values.title.trim();
+        r.category = values.category;
+        r.duration_min = parseInt(values.duration_min, 10) || 30;
+        r.priority = parseInt(values.priority, 10) || 2;
+        r.energy = values.energy;
+        r.preferredWindow = values.preferredWindow;
+        r.daysOfWeek = values.daysOfWeek.map(Number);
+        r.checklistTemplate = (values.checklist || "").split("\n").map(s => s.trim()).filter(Boolean);
+        persist(); renderGoals();
+      });
+    });
     recList.querySelectorAll(".item-remove").forEach(btn => btn.onclick = () => {
       state.recurringTasks = state.recurringTasks.filter(r => r.id !== btn.dataset.id);
       persist(); renderGoals();
     });
+  }
+
+  // Shared field spec for both "add recurring task" and "edit recurring task"
+  // modals. Pass an existing recurring-task object to prefill for editing, or
+  // null/undefined to get defaults for a brand-new one.
+  function recurringFields(r) {
+    return [
+      { key: "title", label: "Title", type: "text", value: r ? r.title : "" },
+      { key: "category", label: "Category", type: "select", value: r ? r.category : "schedule", options: [
+        { value: "schedule", label: "Schedule" }, { value: "financial", label: "Financial" },
+        { value: "health", label: "Health" }, { value: "personal", label: "Personal" }
+      ] },
+      { key: "duration_min", label: "Duration (minutes)", type: "number", value: r ? r.duration_min : 30 },
+      { key: "priority", label: "Priority", type: "select", value: r ? String(r.priority) : "2", options: [
+        { value: "1", label: "Low" }, { value: "2", label: "Medium" }, { value: "3", label: "High" }
+      ] },
+      { key: "energy", label: "Energy needed", type: "select", value: r ? r.energy : "medium", options: [
+        { value: "high", label: "High" }, { value: "medium", label: "Medium" }, { value: "low", label: "Low" }
+      ] },
+      { key: "preferredWindow", label: "Preferred time of day", type: "select", value: r ? r.preferredWindow : "any", options: [
+        { value: "any", label: "Any" }, { value: "morning", label: "Morning" }, { value: "afternoon", label: "Afternoon" }, { value: "evening", label: "Evening" }
+      ] },
+      { key: "daysOfWeek", label: "Days", type: "checkboxgroup", value: r ? r.daysOfWeek.map(String) : ["1", "2", "3", "4", "5"], options: [
+        { value: "1", label: "Mon" }, { value: "2", label: "Tue" }, { value: "3", label: "Wed" }, { value: "4", label: "Thu" },
+        { value: "5", label: "Fri" }, { value: "6", label: "Sat" }, { value: "0", label: "Sun" }
+      ] },
+      { key: "checklist", label: "Checklist items (optional — one per line, e.g. a morning routine)", type: "textarea", value: r && r.checklistTemplate ? r.checklistTemplate.join("\n") : "" }
+    ];
   }
 
   function wireGoalButtons() {
@@ -452,33 +552,15 @@
       };
     });
     document.getElementById("add-recurring-btn").onclick = () => {
-      openModal("Add recurring task", [
-        { key: "title", label: "Title", type: "text" },
-        { key: "category", label: "Category", type: "select", options: [
-          { value: "schedule", label: "Schedule" }, { value: "financial", label: "Financial" },
-          { value: "health", label: "Health" }, { value: "personal", label: "Personal" }
-        ] },
-        { key: "duration_min", label: "Duration (minutes)", type: "number", value: 30 },
-        { key: "priority", label: "Priority", type: "select", options: [
-          { value: "1", label: "Low" }, { value: "2", label: "Medium" }, { value: "3", label: "High" }
-        ] },
-        { key: "energy", label: "Energy needed", type: "select", options: [
-          { value: "high", label: "High" }, { value: "medium", label: "Medium" }, { value: "low", label: "Low" }
-        ] },
-        { key: "preferredWindow", label: "Preferred time of day", type: "select", options: [
-          { value: "any", label: "Any" }, { value: "morning", label: "Morning" }, { value: "afternoon", label: "Afternoon" }, { value: "evening", label: "Evening" }
-        ] },
-        { key: "daysOfWeek", label: "Days", type: "checkboxgroup", options: [
-          { value: "1", label: "Mon" }, { value: "2", label: "Tue" }, { value: "3", label: "Wed" }, { value: "4", label: "Thu" },
-          { value: "5", label: "Fri" }, { value: "6", label: "Sat" }, { value: "0", label: "Sun" }
-        ], value: ["1", "2", "3", "4", "5"] }
-      ], (values) => {
+      openModal("Add recurring task", recurringFields(null), (values) => {
+        if (!values.title || !values.title.trim()) return;
         state.recurringTasks.push({
-          id: uid(), title: values.title, category: values.category,
+          id: uid(), title: values.title.trim(), category: values.category,
           duration_min: parseInt(values.duration_min, 10) || 30,
           priority: parseInt(values.priority, 10) || 2,
           energy: values.energy, preferredWindow: values.preferredWindow,
-          daysOfWeek: values.daysOfWeek.map(Number), active: true
+          daysOfWeek: values.daysOfWeek.map(Number), active: true,
+          checklistTemplate: (values.checklist || "").split("\n").map(s => s.trim()).filter(Boolean)
         });
         persist(); renderGoals();
       });
@@ -526,7 +608,7 @@
             duration_min, priority: 2, energy: "medium", preferredWindow: "any",
             start: values.start || null,
             end: values.start ? Scheduler.minToTime(Scheduler.timeToMin(values.start) + duration_min) : null,
-            done: false, fixed: !!values.start, unscheduled: !values.start
+            done: false, fixed: !!values.start, unscheduled: !values.start, checklist: []
           });
           selectedDate = values.dateStr;
           persist(); renderToday();
@@ -612,7 +694,8 @@
         end: exactTime ? Scheduler.minToTime(Scheduler.timeToMin(exactTime) + duration_min) : null,
         done: false,
         fixed: !!exactTime,
-        unscheduled: !exactTime
+        unscheduled: !exactTime,
+        checklist: []
       });
       document.getElementById("new-task-title").value = "";
       document.getElementById("new-task-time").value = "";
