@@ -182,6 +182,70 @@
     };
   }
 
+  // Read-only-ish checklist viewer opened by clicking a task on the visual timeline.
+  // Lets you tick items off right there; "Edit list" hands off to the existing
+  // one-item-per-line editor used elsewhere in the app.
+  function openChecklistPopup(day, t) {
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:50;padding:1rem;";
+    const card = document.createElement("div");
+    card.style.cssText = "background:var(--surface-1);border-radius:12px;padding:1.5rem;max-width:420px;width:100%;max-height:85vh;overflow:auto;";
+    const timeLabel = t.unscheduled ? "unscheduled" : `${t.start || ""}–${t.end || ""}`;
+    card.innerHTML = `<h3 style="margin-top:0">${escapeHTML(t.title)}</h3><p class="muted" style="margin:-0.5rem 0 0.8rem;font-size:0.85rem">${timeLabel}</p>`;
+
+    if (!t.checklist || !t.checklist.length) {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = "No checklist on this task yet.";
+      card.appendChild(p);
+    } else {
+      const listEl = document.createElement("div");
+      listEl.style.cssText = "display:flex;flex-direction:column;gap:0.45rem;";
+      t.checklist.forEach(item => {
+        const line = document.createElement("label");
+        line.className = "checklist-line" + (item.done ? " done" : "");
+        line.innerHTML = `<input type="checkbox" ${item.done ? "checked" : ""} /><span>${escapeHTML(item.text)}</span>`;
+        line.querySelector("input").onchange = (e) => {
+          item.done = e.target.checked;
+          // Same rule as the main list: finishing every item marks the task done;
+          // unchecking never un-marks it.
+          if (t.checklist.length && t.checklist.every(c => c.done)) t.done = true;
+          line.className = "checklist-line" + (item.done ? " done" : "");
+          persist(); renderToday();
+        };
+        listEl.appendChild(line);
+      });
+      card.appendChild(listEl);
+    }
+
+    const actions = document.createElement("div");
+    actions.style.cssText = "display:flex;gap:0.5rem;margin-top:1.2rem;justify-content:flex-end;";
+    const editBtn = document.createElement("button");
+    editBtn.className = "btn-ghost";
+    editBtn.textContent = (t.checklist && t.checklist.length) ? "Edit list" : "Add checklist";
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "btn-primary";
+    closeBtn.textContent = "Close";
+    actions.appendChild(editBtn); actions.appendChild(closeBtn);
+    card.appendChild(actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+
+    closeBtn.onclick = () => overlay.remove();
+    overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+    editBtn.onclick = () => {
+      overlay.remove();
+      openModal(`Checklist — ${t.title}`, [
+        { key: "items", label: "One item per line", type: "textarea", value: (t.checklist || []).map(c => c.text).join("\n") }
+      ], (values) => {
+        const lines = (values.items || "").split("\n").map(s => s.trim()).filter(Boolean);
+        const prevByText = new Map((t.checklist || []).map(c => [c.text, c]));
+        t.checklist = lines.map(text => prevByText.get(text) || { id: uid(), text, done: false });
+        persist(); renderToday();
+      });
+    };
+  }
+
   // ---------- Today / Day view ----------
   function renderDayStrip() {
     const strip = document.getElementById("day-strip");
@@ -294,8 +358,15 @@
       block.style.height = height + "px";
       block.style.left = `calc(${leftPct}% + 2px)`;
       block.style.width = `calc(${widthPct}% - 6px)`;
-      block.title = `${t.title} (${t.start}–${t.end})`;
-      block.innerHTML = `<span class="tt-title">${escapeHTML(t.title)}</span><span class="tt-time">${t.start}–${t.end}</span>`;
+      const clTotal = (t.checklist || []).length;
+      const clDone = (t.checklist || []).filter(c => c.done).length;
+      block.title = `${t.title} (${t.start}–${t.end})${clTotal ? ` — checklist ${clDone}/${clTotal}, click to view` : ""}`;
+      block.innerHTML = `<span class="tt-title">${escapeHTML(t.title)}</span><span class="tt-time">${t.start}–${t.end}</span>${clTotal ? `<span class="tt-checklist">📋 ${clDone}/${clTotal}</span>` : ""}`;
+      block.onclick = (e) => {
+        e.stopPropagation();
+        const real = day.tasks.find(x => x.id === t.id);
+        if (real) openChecklistPopup(day, real);
+      };
       el.appendChild(block);
     });
 

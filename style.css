@@ -205,11 +205,13 @@ input, select, textarea {
 }
 .timeline-task {
   position: absolute; border-radius: 6px; padding: 0.25rem 0.5rem; font-size: 0.78rem; color: #fff;
-  overflow: hidden; box-shadow: 0 0 0 2px var(--surface-1); cursor: default; z-index: 2;
+  overflow: hidden; box-shadow: 0 0 0 2px var(--surface-1); cursor: pointer; z-index: 2;
 }
+.timeline-task:hover { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 4px rgba(255,255,255,0.35); }
 .timeline-task.done { opacity: 0.5; text-decoration: line-through; }
 .timeline-task .tt-title { font-weight: 600; display: block; }
 .timeline-task .tt-time { font-size: 0.7rem; opacity: 0.9; }
+.timeline-task .tt-checklist { font-size: 0.7rem; opacity: 0.9; display: block; }
 .timeline-task.financial { background: var(--series-2); }
 .timeline-task.health { background: var(--series-3); }
 .timeline-task.schedule { background: var(--series-1); }
