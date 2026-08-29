@@ -215,7 +215,7 @@ input, select, textarea {
 .timeline-task.financial { background: var(--series-2); }
 .timeline-task.health { background: var(--series-3); }
 .timeline-task.schedule { background: var(--series-1); }
-.timeline-task.personal { background: var(--series-7); }
+.timeline-task.personal { background: var(--series-7); } .timeline-task.MGST391 { background: var(--series-4); } .timeline-task.ACCT323 { background: var(--series-5); } .timeline-task.MKTG317 { background: var(--series-6); } .timeline-task.SGMA395 { background: var(--series-8); }
 .timeline-unscheduled-strip {
   border-top: 1px dashed var(--border); padding: 0.5rem; font-size: 0.78rem; color: var(--text-secondary);
 }
