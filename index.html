@@ -57,6 +57,7 @@
         </div>
         <div class="day-actions">
           <button id="import-plan-btn" class="btn-secondary">📋 Paste plan from Claude</button>
+          <button id="review-btn" class="btn-secondary">🌙 End-of-day review</button>
           <button id="export-ics-btn" class="btn-secondary">Export this day (.ics)</button>
           <button id="auto-schedule-btn" class="btn-primary">Auto-schedule this day</button>
         </div>
@@ -112,6 +113,10 @@
         <div class="stat-tile">
           <div class="stat-label">Free time</div>
           <div class="stat-value" id="stat-free-time">0h</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">Planning streak</div>
+          <div class="stat-value" id="stat-streak">0 days</div>
         </div>
       </div>
     </section>
@@ -197,7 +202,15 @@
         <label>Sleep time <input type="time" id="setting-sleep" /></label>
         <label>Work hours start <input type="time" id="setting-work-start" /></label>
         <label>Work hours end <input type="time" id="setting-work-end" /></label>
+        <label style="flex-direction:row;align-items:center;gap:0.5rem"><input type="checkbox" id="setting-carry" /> Carry unfinished tasks to the next day</label>
       </div>
+      <div class="view-header" style="margin-top:1.5rem"><h2>Claude inbox</h2></div>
+      <p class="muted" style="font-size:0.85rem">Lets Claude add plans and reviews from any chat, including voice on your phone. Claude saves them to a private GitHub repo; this app picks them up when you open it.</p>
+      <div class="settings-grid">
+        <label>Inbox repo (owner/name) <input type="text" id="setting-inbox-repo" placeholder="bjvdsloot/day-planner-inbox" autocomplete="off" /></label>
+        <label>Inbox token (read-only, optional) <input type="password" id="setting-inbox-token" placeholder="leave blank to use your Gist token" autocomplete="off" /></label>
+      </div>
+      <p class="muted" id="inbox-status" style="font-size:0.8rem"></p>
       <button id="save-settings-btn" class="btn-primary">Save settings</button>
 
       <div class="view-header" style="margin-top:2rem"><h2>Sync</h2></div>

@@ -4,7 +4,7 @@
  * offline. (v1 of this file used cache-first, which meant updates could take
  * an extra reload or two to show up. Network-first fixes that.)
  */
-const CACHE_NAME = "day-planner-v3-network-first";
+const CACHE_NAME = "day-planner-v4-network-first";
 const APP_SHELL = [
   "./",
   "./index.html",

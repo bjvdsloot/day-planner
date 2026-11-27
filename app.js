@@ -480,6 +480,8 @@
     const windows = Scheduler.buildWindows(state.settings);
     const totalMin = windows.sleep - windows.wake;
     const doneCount = day.tasks.filter(t => t.done).length;
+    const streakEl = document.getElementById("stat-streak");
+    if (streakEl) { const n = planningStreak(); streakEl.textContent = `${n} day${n === 1 ? "" : "s"}${n >= 3 ? " 🔥" : ""}`; }
     document.getElementById("stat-completion").textContent = day.tasks.length ? Math.round((doneCount / day.tasks.length) * 100) + "%" : "—";
     document.getElementById("stat-scheduled-time").textContent = (scheduledMin / 60).toFixed(1) + "h";
     document.getElementById("stat-free-time").textContent = Math.max(0, (totalMin - scheduledMin) / 60).toFixed(1) + "h";
@@ -735,6 +737,9 @@
     document.getElementById("setting-sleep").value = state.settings.sleepTime;
     document.getElementById("setting-work-start").value = state.settings.workStart;
     document.getElementById("setting-work-end").value = state.settings.workEnd;
+    document.getElementById("setting-carry").checked = state.settings.carryOver !== false;
+    document.getElementById("setting-inbox-repo").value = inboxRepo();
+    document.getElementById("setting-inbox-token").value = localStorage.getItem(LS_INBOX_TOKEN) || "";
     document.getElementById("sync-detail").textContent = GistSync.isConfigured()
       ? "Syncing to a private GitHub Gist — open this same URL on any device and connect with the same token + Gist ID to see your data everywhere."
       : "Not connected to a Gist — data is only stored in this browser. Use Reconfigure below to add sync.";
@@ -751,6 +756,152 @@
     if (name === "dashboard") renderDashboard();
     if (name === "settings") renderSettings();
   }
+
+  // ---------- Carry over unfinished tasks ----------
+  // Once per day: unfinished, non-recurring tasks from the last 7 days move to
+  // today (unscheduled, so Auto-schedule or Claude can place them).
+  function carryOverUnfinished() {
+    const today = todayStr();
+    if (state.settings.carryOver === false || state.lastCarryDate === today) return 0;
+    const moved = [];
+    for (let i = 1; i <= 7; i++) {
+      const d = state.days[addDays(today, -i)];
+      if (!d || !d.tasks) continue;
+      d.tasks.forEach(t => {
+        if (!t.done && !t.sourceRecurringId && !t.carriedOver) {
+          t.carriedOver = true;
+          moved.push({ ...t, id: uid(), start: null, end: null, fixed: false, unscheduled: true,
+            carriedOver: false, carriedFrom: addDays(today, -i), source: "carried",
+            checklist: (t.checklist || []).map(c => ({ ...c })) });
+        }
+      });
+    }
+    state.lastCarryDate = today;
+    if (moved.length) { ensureDay(today).tasks.push(...moved); persist(); }
+    return moved.length;
+  }
+
+  // ---------- Planning streak ----------
+  // A day counts as "planned" if it has at least one task that isn't from the
+  // recurring routine. Today counts once planned; if not yet, streak runs to yesterday.
+  function isPlanned(dateStr) {
+    const d = state.days[dateStr];
+    return !!(d && d.tasks && d.tasks.some(t => !t.sourceRecurringId && t.source !== "carried"));
+  }
+  function planningStreak() {
+    let date = todayStr();
+    if (!isPlanned(date)) date = addDays(date, -1);
+    let n = 0;
+    while (isPlanned(date) && n < 3650) { n++; date = addDays(date, -1); }
+    return n;
+  }
+
+  // ---------- End-of-day review ----------
+  // review: { date?, done?: [task titles], mood?: 1-5, spent?, income?, workoutMin?, sleepHours?, weight?, notes? }
+  function applyReview(review) {
+    if (!state) throw new Error("Planner hasn't finished loading yet.");
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(review.date || "") ? review.date : selectedDate;
+    const day = ensureDay(date);
+    const norm = x => String(x).trim().toLowerCase();
+    let marked = 0;
+    if (Array.isArray(review.done)) {
+      const want = new Set(review.done.map(norm));
+      day.tasks.forEach(t => { if (want.has(norm(t.title)) && !t.done) { t.done = true; marked++; } });
+    }
+    const num = v => (v === undefined || v === null || v === "" || isNaN(parseFloat(v))) ? undefined : parseFloat(v);
+    const setIf = (obj, k, v) => { if (v !== undefined) obj[k] = v; };
+    setIf(day.log.financial, "spend", num(review.spent));
+    setIf(day.log.financial, "income", num(review.income));
+    setIf(day.log.health, "workoutMin", num(review.workoutMin));
+    setIf(day.log.health, "sleepHours", num(review.sleepHours));
+    setIf(day.log.health, "weight", num(review.weight));
+    const mood = num(review.mood);
+    if (mood !== undefined) day.log.health.mood = Math.min(5, Math.max(1, Math.round(mood)));
+    if (review.notes) day.log.notes = day.log.notes ? day.log.notes + "\n" + review.notes : String(review.notes);
+    day.reviewed = true;
+    persist();
+    if (currentView() === "today") renderToday();
+    return { date, marked };
+  }
+
+  function openReviewModal() {
+    const day = ensureDay(selectedDate);
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:50;padding:1rem;";
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const rows = day.tasks.map(t => `<label style="display:flex;gap:0.5rem;align-items:center;margin:0.25rem 0"><input type="checkbox" data-id="${t.id}" ${t.done ? "checked" : ""}/> ${esc(t.title)}</label>`).join("") || `<p class="muted">No tasks on this day.</p>`;
+    const L = day.log;
+    overlay.innerHTML = `
+      <div style="background:var(--surface-1);border-radius:12px;padding:1.5rem;max-width:460px;width:100%;max-height:85vh;overflow:auto;">
+        <h3 style="margin-top:0">🌙 End-of-day review</h3>
+        <p class="muted" style="font-size:0.85rem;margin-top:0">Tick what got done. Anything left will carry over to tomorrow.</p>
+        <div>${rows}</div>
+        <div class="settings-grid" style="margin-top:1rem">
+          <label>Mood (1–5) <input type="number" id="rv-mood" min="1" max="5" value="${L.health.mood ?? ""}"/></label>
+          <label>Spent today ($) <input type="number" id="rv-spent" step="0.01" value="${L.financial.spend ?? ""}"/></label>
+          <label>Income today ($) <input type="number" id="rv-income" step="0.01" value="${L.financial.income ?? ""}"/></label>
+          <label>Workout (min) <input type="number" id="rv-workout" value="${L.health.workoutMin ?? ""}"/></label>
+        </div>
+        <label style="display:block;margin-top:0.7rem">Notes / wins <textarea id="rv-notes" rows="3" style="width:100%"></textarea></label>
+        <div style="display:flex;gap:0.5rem;justify-content:flex-end;margin-top:1rem">
+          <button id="rv-cancel" class="btn-ghost">Cancel</button>
+          <button id="rv-save" class="btn-primary">Save review</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.addEventListener("click", e => { if (e.target === overlay) close(); });
+    overlay.querySelector("#rv-cancel").onclick = close;
+    overlay.querySelector("#rv-save").onclick = () => {
+      overlay.querySelectorAll("input[data-id]").forEach(cb => {
+        const t = day.tasks.find(x => x.id === cb.dataset.id); if (t) t.done = cb.checked;
+      });
+      const v = id => overlay.querySelector(id).value;
+      applyReview({ date: selectedDate, mood: v("#rv-mood"), spent: v("#rv-spent"), income: v("#rv-income"),
+        workoutMin: v("#rv-workout"), notes: v("#rv-notes").trim() || undefined });
+      close();
+    };
+  }
+
+  // ---------- Claude inbox (voice-friendly sync from any device) ----------
+  // Claude pushes plans/reviews as inbox/YYYY-MM-DD.json to a private GitHub
+  // repo. The app checks it on open, when you come back to the tab, and every
+  // 5 min, and applies anything new. File: { "date", "tasks"?: [...], "review"?: {...} }
+  const LS_INBOX_REPO = "dp_inbox_repo", LS_INBOX_TOKEN = "dp_inbox_token";
+  function inboxRepo() { return (localStorage.getItem(LS_INBOX_REPO) || "").trim(); }
+  function inboxToken() { return (localStorage.getItem(LS_INBOX_TOKEN) || localStorage.getItem("dp_gh_token") || "").trim(); }
+  let inboxBusy = false;
+  async function checkInbox() {
+    const repo = inboxRepo();
+    if (!state || !repo || inboxBusy) return;
+    inboxBusy = true;
+    try {
+      state.inboxApplied = state.inboxApplied || {};
+      const headers = { Accept: "application/vnd.github+json" };
+      const tok = inboxToken(); if (tok) headers.Authorization = `Bearer ${tok}`;
+      for (const date of [addDays(todayStr(), -1), todayStr(), addDays(todayStr(), 1)]) {
+        const res = await fetch(`https://api.github.com/repos/${repo}/contents/inbox/${date}.json`, { headers, cache: "no-store" });
+        if (res.status === 404) continue;
+        if (!res.ok) throw new Error(`inbox HTTP ${res.status}`);
+        const meta = await res.json();
+        if (state.inboxApplied[date] === meta.sha) continue;
+        const bytes = Uint8Array.from(atob(meta.content.replace(/\n/g, "")), c => c.charCodeAt(0));
+        const data = JSON.parse(new TextDecoder().decode(bytes));
+        const keepView = selectedDate;
+        if (Array.isArray(data.tasks) && data.tasks.length) importPlan({ date, replace: data.replace !== false, tasks: data.tasks });
+        if (data.review) applyReview({ ...data.review, date });
+        selectedDate = keepView;
+        state.inboxApplied[date] = meta.sha;
+        persist();
+      }
+      if (currentView() === "today") renderToday();
+      const el = document.getElementById("inbox-status"); if (el) el.textContent = "Claude inbox: checked " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    } catch (e) {
+      console.warn("Inbox check failed:", e);
+      const el = document.getElementById("inbox-status"); if (el) el.textContent = "Claude inbox: " + e.message;
+    } finally { inboxBusy = false; }
+  }
+
 
   // ---------- Import a plan from Claude ----------
   // Accepts JSON like:
@@ -862,13 +1013,17 @@
   // Hook so Claude can add the plan directly when it has the page open.
   window.DayPlanner = {
     importPlan,
+    applyReview,
+    checkInbox,
+    streak: () => state ? planningStreak() : 0,
     getDay: (date) => {
       if (!state) throw new Error("Planner hasn't finished loading yet.");
       const d = ensureDay(date || todayStr());
       return { date: date || todayStr(), settings: state.settings,
         tasks: d.tasks.map(t => ({ title: t.title, start: t.start, end: t.end, duration_min: t.duration_min,
           category: t.category, priority: t.priority, energy: t.energy, done: t.done,
-          source: t.source || (t.sourceRecurringId ? "recurring" : "manual") })) };
+          source: t.source || (t.sourceRecurringId ? "recurring" : "manual") })),
+        log: d.log, reviewed: !!d.reviewed, streak: planningStreak() };
     },
     getGoals: () => state ? { goals: state.goals, recurring: state.recurringTasks.map(r => ({ title: r.title, daysOfWeek: r.daysOfWeek, startTime: r.startTime, duration_min: r.duration_min, active: r.active })) } : null,
     isReady: () => !!state
@@ -916,6 +1071,7 @@
 
     wireVoiceAdd();
     document.getElementById("import-plan-btn").onclick = openImportModal;
+    document.getElementById("review-btn").onclick = openReviewModal;
 
     document.getElementById("day-prev").onclick = () => { selectedDate = addDays(selectedDate, -1); renderToday(); };
     document.getElementById("day-next").onclick = () => { selectedDate = addDays(selectedDate, 1); renderToday(); };
@@ -952,6 +1108,11 @@
       state.settings.sleepTime = document.getElementById("setting-sleep").value;
       state.settings.workStart = document.getElementById("setting-work-start").value;
       state.settings.workEnd = document.getElementById("setting-work-end").value;
+      state.settings.carryOver = document.getElementById("setting-carry").checked;
+      localStorage.setItem(LS_INBOX_REPO, document.getElementById("setting-inbox-repo").value.trim());
+      const itok = document.getElementById("setting-inbox-token").value.trim();
+      if (itok) localStorage.setItem(LS_INBOX_TOKEN, itok); else localStorage.removeItem(LS_INBOX_TOKEN);
+      checkInbox();
       persist();
     };
     document.getElementById("sync-now-btn").onclick = async () => {
@@ -1018,7 +1179,21 @@
     if (!state.recurringTasks) state.recurringTasks = [];
     if (!state.days) state.days = {};
     selectedDate = todayStr();
+    const carried = carryOverUnfinished();
     showView("today");
+    if (carried) {
+      const el = document.getElementById("sync-status");
+      if (el) el.title = `Carried over ${carried} unfinished task${carried === 1 ? "" : "s"}`;
+    }
+    checkInbox();
+    setInterval(checkInbox, 5 * 60 * 1000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        if (selectedDate < todayStr()) selectedDate = todayStr();
+        if (carryOverUnfinished() && currentView() === "today") renderToday();
+        checkInbox();
+      }
+    });
   }
 
   function wireSetupScreen() {

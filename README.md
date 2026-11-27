@@ -106,3 +106,13 @@ Plan format:
     { "title": "Reply to BBQ Bros leads", "duration_min": 30, "category": "financial", "priority": "medium" }
   ] }
 ```
+
+## Daily habits built in
+
+- **Carry-over:** unfinished tasks from the last 7 days move to today when you open the app (unscheduled, so Auto-schedule can place them). Turn off in Settings.
+- **🌙 End-of-day review:** tick off what got done and log mood, spending, income, workout and notes in one place.
+- **Planning streak:** the Today view shows how many days in a row you've planned.
+
+## Claude inbox (voice / any device)
+
+Claude saves plans and reviews as `inbox/YYYY-MM-DD.json` in a private repo (e.g. `bjvdsloot/day-planner-inbox`). Set the repo and a read-only token under **Settings → Claude inbox**; the app applies new files when you open it, when you return to it, and every 5 minutes. File format: `{ "date": "YYYY-MM-DD", "tasks": [...same as plan format...], "review": { "done": ["Task title"], "mood": 4, "spent": 20, "income": 150, "workoutMin": 45, "notes": "..." } }`
