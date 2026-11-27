@@ -879,19 +879,21 @@
       state.inboxApplied = state.inboxApplied || {};
       const headers = { Accept: "application/vnd.github+json" };
       const tok = inboxToken(); if (tok) headers.Authorization = `Bearer ${tok}`;
-      for (const date of [addDays(todayStr(), -1), todayStr(), addDays(todayStr(), 1)]) {
-        const res = await fetch(`https://api.github.com/repos/${repo}/contents/inbox/${date}.json`, { headers, cache: "no-store" });
+      const dates = [addDays(todayStr(), -1), todayStr(), addDays(todayStr(), 1)];
+      for (const key of dates.flatMap(d => [d, d + "-review"])) {
+        const date = key.slice(0, 10);
+        const res = await fetch(`https://api.github.com/repos/${repo}/contents/inbox/${key}.json`, { headers, cache: "no-store" });
         if (res.status === 404) continue;
         if (!res.ok) throw new Error(`inbox HTTP ${res.status}`);
         const meta = await res.json();
-        if (state.inboxApplied[date] === meta.sha) continue;
+        if (state.inboxApplied[key] === meta.sha) continue;
         const bytes = Uint8Array.from(atob(meta.content.replace(/\n/g, "")), c => c.charCodeAt(0));
         const data = JSON.parse(new TextDecoder().decode(bytes));
         const keepView = selectedDate;
         if (Array.isArray(data.tasks) && data.tasks.length) importPlan({ date, replace: data.replace !== false, tasks: data.tasks });
         if (data.review) applyReview({ ...data.review, date });
         selectedDate = keepView;
-        state.inboxApplied[date] = meta.sha;
+        state.inboxApplied[key] = meta.sha;
         persist();
       }
       if (currentView() === "today") renderToday();
@@ -943,6 +945,7 @@
     if (!tasksIn.length) throw new Error("No tasks found in that plan.");
     const day = ensureDay(date);
     let removed = 0;
+    const prevDone = new Set(day.tasks.filter(t => t.source === "claude" && t.done).map(t => t.title.trim().toLowerCase()));
     if (replace) {
       const before = day.tasks.length;
       day.tasks = day.tasks.filter(t => t.source !== "claude");
@@ -961,7 +964,7 @@
         priority: normPriority(raw.priority), energy,
         preferredWindow: ["morning", "afternoon", "evening"].includes(raw.window) ? raw.window : "any",
         start, end: start ? Scheduler.minToTime(Scheduler.timeToMin(start) + duration_min) : null,
-        done: false, fixed: !!start, unscheduled: !start,
+        done: replace && prevDone.has(title.toLowerCase()), fixed: !!start, unscheduled: !start,
         checklist: cloneChecklist(Array.isArray(raw.checklist) ? raw.checklist.map(String) : []),
         source: "claude"
       });

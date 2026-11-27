@@ -115,4 +115,4 @@ Plan format:
 
 ## Claude inbox (voice / any device)
 
-Claude saves plans and reviews as `inbox/YYYY-MM-DD.json` in a private repo (e.g. `bjvdsloot/day-planner-inbox`). Set the repo and a read-only token under **Settings → Claude inbox**; the app applies new files when you open it, when you return to it, and every 5 minutes. File format: `{ "date": "YYYY-MM-DD", "tasks": [...same as plan format...], "review": { "done": ["Task title"], "mood": 4, "spent": 20, "income": 150, "workoutMin": 45, "notes": "..." } }`
+Claude saves plans as `inbox/YYYY-MM-DD.json` and evening reviews as `inbox/YYYY-MM-DD-review.json` in a private repo (e.g. `bjvdsloot/day-planner-inbox`). Set the repo and a read-only token under **Settings → Claude inbox**; the app applies new files when you open it, when you return to it, and every 5 minutes. File format: `{ "date": "YYYY-MM-DD", "tasks": [...same as plan format...], "review": { "done": ["Task title"], "mood": 4, "spent": 20, "income": 150, "workoutMin": 45, "notes": "..." } }`
