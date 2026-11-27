@@ -752,6 +752,128 @@
     if (name === "settings") renderSettings();
   }
 
+  // ---------- Import a plan from Claude ----------
+  // Accepts JSON like:
+  // { "date": "2026-11-28", "replace": true,
+  //   "tasks": [ { "title": "Gym", "start": "07:30", "duration_min": 60,
+  //               "category": "health", "priority": "high", "energy": "high",
+  //               "checklist": ["Legs", "Stretch"] } ] }
+  // Tasks without "start" go to the unscheduled list for auto-schedule.
+  // "replace": true (default) swaps out tasks from an earlier Claude import for
+  // that day, so re-planning never duplicates. Manual & recurring tasks are kept.
+  const CATEGORIES = ["schedule", "financial", "health", "personal"];
+  function parsePlanInput(input) {
+    if (typeof input !== "string") return input;
+    let txt = input.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+    const first = Math.min(...["{", "["].map(c => txt.indexOf(c)).filter(i => i >= 0));
+    if (isFinite(first) && first > 0) txt = txt.slice(first);
+    return JSON.parse(txt);
+  }
+  function normPriority(p) {
+    if (typeof p === "number") return Math.min(3, Math.max(1, Math.round(p)));
+    const m = { low: 1, medium: 2, med: 2, high: 3 };
+    return m[String(p || "").toLowerCase()] || 2;
+  }
+  function normTime(t) {
+    if (!t) return null;
+    const m = String(t).trim().match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
+    if (!m) return null;
+    let h = parseInt(m[1], 10); const min = m[2]; const ap = (m[3] || "").toLowerCase();
+    if (ap === "pm" && h < 12) h += 12;
+    if (ap === "am" && h === 12) h = 0;
+    return `${String(h).padStart(2, "0")}:${min}`;
+  }
+  function importPlan(input) {
+    if (!state) throw new Error("Planner hasn't finished loading yet.");
+    const plan = parsePlanInput(input);
+    const tasksIn = Array.isArray(plan) ? plan : (plan.tasks || []);
+    const date = (!Array.isArray(plan) && /^\d{4}-\d{2}-\d{2}$/.test(plan.date || "")) ? plan.date : selectedDate;
+    const replace = Array.isArray(plan) ? true : plan.replace !== false;
+    if (!tasksIn.length) throw new Error("No tasks found in that plan.");
+    const day = ensureDay(date);
+    let removed = 0;
+    if (replace) {
+      const before = day.tasks.length;
+      day.tasks = day.tasks.filter(t => t.source !== "claude");
+      removed = before - day.tasks.length;
+    }
+    let added = 0;
+    tasksIn.forEach(raw => {
+      const title = String(raw.title || "").trim();
+      if (!title) return;
+      const duration_min = Math.max(5, parseInt(raw.duration_min || raw.duration, 10) || 30);
+      const start = normTime(raw.start || raw.time);
+      const category = CATEGORIES.includes(String(raw.category).toLowerCase()) ? String(raw.category).toLowerCase() : "personal";
+      const energy = ["low", "medium", "high"].includes(String(raw.energy).toLowerCase()) ? String(raw.energy).toLowerCase() : "medium";
+      day.tasks.push({
+        id: uid(), title, category, duration_min,
+        priority: normPriority(raw.priority), energy,
+        preferredWindow: ["morning", "afternoon", "evening"].includes(raw.window) ? raw.window : "any",
+        start, end: start ? Scheduler.minToTime(Scheduler.timeToMin(start) + duration_min) : null,
+        done: false, fixed: !!start, unscheduled: !start,
+        checklist: cloneChecklist(Array.isArray(raw.checklist) ? raw.checklist.map(String) : []),
+        source: "claude"
+      });
+      added++;
+    });
+    selectedDate = date;
+    persist();
+    if (currentView() === "today") renderToday(); else showView("today");
+    return { date, added, replaced: removed };
+  }
+
+  function openImportModal() {
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:50;padding:1rem;";
+    overlay.innerHTML = `
+      <div style="background:var(--surface-1);border-radius:12px;padding:1.5rem;max-width:520px;width:100%;max-height:85vh;overflow:auto;">
+        <h3 style="margin-top:0">Paste plan from Claude</h3>
+        <p class="muted" style="font-size:0.85rem;margin-top:0">Paste the plan block Claude gave you. Re-importing replaces Claude's earlier tasks for that day — your own and recurring tasks stay.</p>
+        <textarea id="import-plan-text" rows="10" style="width:100%;font-family:monospace;font-size:0.8rem" placeholder='{ "date": "...", "tasks": [ ... ] }'></textarea>
+        <p id="import-plan-error" class="muted" style="color:var(--danger,#c0392b);font-size:0.85rem"></p>
+        <div style="display:flex;gap:0.5rem;justify-content:flex-end;flex-wrap:wrap">
+          <button id="import-plan-clip" class="btn-ghost">Paste from clipboard</button>
+          <button id="import-plan-cancel" class="btn-ghost">Cancel</button>
+          <button id="import-plan-go" class="btn-primary">Import</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const ta = overlay.querySelector("#import-plan-text");
+    const err = overlay.querySelector("#import-plan-error");
+    const close = () => overlay.remove();
+    overlay.addEventListener("click", e => { if (e.target === overlay) close(); });
+    overlay.querySelector("#import-plan-cancel").onclick = close;
+    overlay.querySelector("#import-plan-clip").onclick = async () => {
+      try { ta.value = await navigator.clipboard.readText(); } catch { err.textContent = "Couldn't read the clipboard — paste into the box instead."; }
+    };
+    overlay.querySelector("#import-plan-go").onclick = () => {
+      try {
+        const r = importPlan(ta.value);
+        close();
+        const status = document.getElementById("sync-status");
+        if (status) status.title = `Imported ${r.added} tasks for ${r.date}`;
+      } catch (e) {
+        err.textContent = "Couldn't read that plan: " + e.message;
+      }
+    };
+    setTimeout(() => ta.focus(), 50);
+  }
+
+  // Hook so Claude can add the plan directly when it has the page open.
+  window.DayPlanner = {
+    importPlan,
+    getDay: (date) => {
+      if (!state) throw new Error("Planner hasn't finished loading yet.");
+      const d = ensureDay(date || todayStr());
+      return { date: date || todayStr(), settings: state.settings,
+        tasks: d.tasks.map(t => ({ title: t.title, start: t.start, end: t.end, duration_min: t.duration_min,
+          category: t.category, priority: t.priority, energy: t.energy, done: t.done,
+          source: t.source || (t.sourceRecurringId ? "recurring" : "manual") })) };
+    },
+    getGoals: () => state ? { goals: state.goals, recurring: state.recurringTasks.map(r => ({ title: r.title, daysOfWeek: r.daysOfWeek, startTime: r.startTime, duration_min: r.duration_min, active: r.active })) } : null,
+    isReady: () => !!state
+  };
+
   // ---------- Init ----------
   async function init() {
     document.getElementById("tabs").querySelectorAll(".tab").forEach(tab => {
@@ -793,6 +915,7 @@
     };
 
     wireVoiceAdd();
+    document.getElementById("import-plan-btn").onclick = openImportModal;
 
     document.getElementById("day-prev").onclick = () => { selectedDate = addDays(selectedDate, -1); renderToday(); };
     document.getElementById("day-next").onclick = () => { selectedDate = addDays(selectedDate, 1); renderToday(); };

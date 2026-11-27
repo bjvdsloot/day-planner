@@ -89,3 +89,20 @@ This app caches itself for offline use, which can mean a fresh upload doesn't sh
 - Recurring bill tracking with due-date reminders.
 - Import bank transactions (CSV) to auto-fill the financial log.
 - A "why" prompt when you miss a scheduled task, to learn your real patterns over time.
+
+## Planning your day with Claude
+
+On the Today view, tap **📋 Paste plan from Claude**, paste the plan block Claude gives you, and tap **Import**. Tasks with a time are locked onto the timeline; tasks without one go to the list for **Auto-schedule**. Re-importing a plan for the same day replaces Claude's earlier tasks for that day (your manual and recurring tasks stay).
+
+When Claude has the page open in a browser, it can call `window.DayPlanner.importPlan(plan)` directly, and `window.DayPlanner.getDay("YYYY-MM-DD")` to see what's already on a day.
+
+Plan format:
+
+```json
+{ "date": "2026-11-28", "replace": true,
+  "tasks": [
+    { "title": "Gym", "start": "07:30", "duration_min": 60, "category": "health",
+      "priority": "high", "energy": "high", "checklist": ["Legs", "Stretch"] },
+    { "title": "Reply to BBQ Bros leads", "duration_min": 30, "category": "financial", "priority": "medium" }
+  ] }
+```
